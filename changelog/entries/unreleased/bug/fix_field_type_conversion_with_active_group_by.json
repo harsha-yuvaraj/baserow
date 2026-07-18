@@ -1,0 +1,9 @@
+{
+    "type": "bug",
+    "message": "Fix field type conversion failing with a database error when the field is used in an active group by",
+    "issue_origin": "github",
+    "issue_number": 5601,
+    "domain": "database",
+    "bullet_points": [],
+    "created_at": "2026-07-18"
+}

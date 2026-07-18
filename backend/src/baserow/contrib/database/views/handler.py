@@ -273,8 +273,10 @@ class ViewIndexingHandler(metaclass=baserow_trace_methods(tracer)):
     @classmethod
     def before_field_type_change(cls, field: Field, model=None):
         """
-        Remove all the indexes for the views that have a sort on the field
-        that is being changed.
+        Remove all the indexes for the views that have a sort or a group by on the
+        field that is being changed. Both create a database index on the field, and
+        leaving it in place makes the `ALTER COLUMN` fail when converting to an
+        incompatible type (e.g. text -> uuid).
 
         :param field: The field that is being changed.
         :param model: The model to use for the table. If not provided it will be
@@ -282,7 +284,8 @@ class ViewIndexingHandler(metaclass=baserow_trace_methods(tracer)):
         """
 
         views = View.objects.filter(
-            id__in=ViewSort.objects.filter(field=field).values("view_id"),
+            Q(id__in=ViewSort.objects.filter(field=field).values("view_id"))
+            | Q(id__in=ViewGroupBy.objects.filter(field=field).values("view_id")),
             db_index_name__isnull=False,
         )
         if not views:

@@ -4,9 +4,11 @@ from django.db import OperationalError
 
 import pytest
 
+from baserow.contrib.database.fields.handler import FieldHandler
 from baserow.contrib.database.views.handler import ViewHandler, ViewIndexingHandler
 from baserow.contrib.database.views.models import (
     OWNERSHIP_TYPE_COLLABORATIVE,
+    ViewGroupBy,
 )
 
 
@@ -212,3 +214,62 @@ def test_handle_index_row_size_error_drops_indexes(data_fixture):
 
     grid_view.refresh_from_db()
     assert grid_view.db_index_name is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_before_field_type_change_drops_index_for_group_by(data_fixture):
+    user = data_fixture.create_user()
+    table = data_fixture.create_database_table(user=user)
+    text_field = data_fixture.create_text_field(user=user, table=table)
+    handler = ViewHandler()
+    grid_view = handler.create_view(
+        user=user,
+        table=table,
+        type_name="grid",
+        name="Test grid",
+        ownership_type=OWNERSHIP_TYPE_COLLABORATIVE,
+    )
+
+    table_model = table.get_model()
+    # A group by (without a sort) also creates a database index on the field, which
+    # must be dropped before the field type changes. Regression test for #5601.
+    data_fixture.create_view_group_by(view=grid_view, field=text_field, order="ASC")
+
+    ViewIndexingHandler.update_index(grid_view, table_model)
+    grid_view.refresh_from_db()
+    assert grid_view.db_index_name is not None
+
+    ViewIndexingHandler.before_field_type_change(text_field)
+
+    grid_view.refresh_from_db()
+    assert grid_view.db_index_name is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_change_field_type_with_active_group_by_index_does_not_crash(data_fixture):
+    user = data_fixture.create_user()
+    table = data_fixture.create_database_table(user=user)
+    text_field = data_fixture.create_text_field(user=user, table=table)
+    handler = ViewHandler()
+    grid_view = handler.create_view(
+        user=user,
+        table=table,
+        type_name="grid",
+        name="Test grid",
+        ownership_type=OWNERSHIP_TYPE_COLLABORATIVE,
+    )
+    data_fixture.create_view_group_by(view=grid_view, field=text_field, order="ASC")
+
+    table_model = table.get_model()
+    ViewIndexingHandler.update_index(grid_view, table_model)
+    grid_view.refresh_from_db()
+    assert grid_view.db_index_name is not None
+
+    # Converting a grouped field to a type that cannot be grouped used to raise a
+    # hard database error because the group by index still referenced the old text
+    # column. Regression test for #5601.
+    FieldHandler().update_field(user=user, field=text_field, new_type_name="uuid")
+
+    grid_view.refresh_from_db()
+    assert grid_view.db_index_name is None
+    assert ViewGroupBy.objects.filter(field=text_field).count() == 0
